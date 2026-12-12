@@ -175,9 +175,10 @@ export const ThemeManager = {
             try {
                 const cw = iframe.contentWindow;
                 if (!cw) return;
-                const w = cw.innerWidth  || container.clientWidth;
-                const h = cw.innerHeight || container.clientHeight;
-                const dpr = cw.devicePixelRatio || window.devicePixelRatio || 1;
+                const w = iframe.clientWidth || container.clientWidth;
+                const h = iframe.clientHeight || container.clientHeight;
+                if (!w || !h) return;
+                const dpr = window.devicePixelRatio || 1;
                 cw.postMessage({
                     type: msgType,
                     transparent,
