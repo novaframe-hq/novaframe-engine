@@ -580,3 +580,11 @@ select option {
     cursor: pointer;
 }
 
+
+#customSettingsSection label.range-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}

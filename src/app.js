@@ -352,14 +352,25 @@ function updateSettingsScope(themePath) {
                         config.theme_settings[themePath][setting.id] = input.value;
                     }
 
+                    const continuous = setting.type === 'range' || setting.type === 'color';
+                    let readout;
+                    if (setting.type === 'range') {
+                        readout = document.createElement('span');
+                        readout.setAttribute('aria-hidden', 'true');
+                        readout.textContent = input.value;
+                        label.className = 'range-label';
+                        label.appendChild(readout);
+                    }
+
                     input.addEventListener('input', (e) => {
+                        if (readout) readout.textContent = input.value;
                         const val = setting.type === 'range' ? parseFloat(e.target.value) : e.target.value;
                         config.theme_settings[themePath][setting.id] = val;
-                        ConfigManager.saveConfig({ immediate: setting.type !== 'range' });
+                        ConfigManager.saveConfig({ immediate: !continuous });
                         postSetting(setting.id, val);
                     });
 
-                    if (setting.type === 'range') {
+                    if (continuous) {
                         input.addEventListener('change', () => {
                             ConfigManager.saveConfig({ immediate: true });
                         });
@@ -750,7 +761,7 @@ async function scanThemes() {
 //   message  – body text
 //   buttons  – [{ label, value, variant, isDefault, isCancel }]
 //              variant: 'primary' (green) | 'danger' (red) | 'neutral' (grey)
-//              isDefault → focused + triggered by Enter
+//              isDefault → initially focused
 //              isCancel  → triggered by Escape + overlay click
 // Resolves with the chosen button's `value`.
 const MODAL_BTN_VARIANTS = {
@@ -762,6 +773,7 @@ function modalInPanel({ message, buttons }) {
     return new Promise((resolve) => {
         setPanelLocked(true);
 
+        const previousFocus = document.activeElement;
         const overlay = document.createElement('div');
         overlay.style.cssText =
             'position:fixed;inset:0;z-index:100000;display:flex;align-items:center;' +
@@ -783,14 +795,13 @@ function modalInPanel({ message, buttons }) {
         const cleanup = (value) => {
             document.removeEventListener('keydown', onKey);
             overlay.remove();
+            previousFocus?.focus();
             setPanelLocked(false);
             resolve(value);
         };
 
-        const defaultBtn = buttons.find(b => b.isDefault);
         const cancelBtn = buttons.find(b => b.isCancel);
         const onKey = (e) => {
-            if (e.key === 'Enter' && defaultBtn) cleanup(defaultBtn.value);
             if (e.key === 'Escape' && cancelBtn) cleanup(cancelBtn.value);
         };
 
@@ -833,8 +844,8 @@ function confirmInPanel(message, confirmLabel = 'Confirm', variant = 'danger') {
     return modalInPanel({
         message,
         buttons: [
-            { label: 'Cancel', value: false, variant: 'neutral', isCancel: true },
-            { label: confirmLabel, value: true, variant, isDefault: true },
+            { label: 'Cancel', value: false, variant: 'neutral', isCancel: true, isDefault: true },
+            { label: confirmLabel, value: true, variant },
         ],
     });
 }
