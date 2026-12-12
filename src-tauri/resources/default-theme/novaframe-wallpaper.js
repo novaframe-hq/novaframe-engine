@@ -44,6 +44,7 @@
     var rafId = null;
     var running = false;
     var occluded = false;
+    var paused = false;
     var engineControlled = false;
     var lastTs = 0;
     var frameCount = 0;
@@ -70,7 +71,7 @@
     function isActive() {
       if (isHeadless) return false; // Headless frames are driven strictly by novaframe-step
       if (!running) return false;
-      if (occluded) return false;
+      if (occluded || paused) return false;
       if (pauseWhenHidden && !engineControlled && global.document.hidden) return false;
       return true;
     }
@@ -284,8 +285,8 @@
         syncLoop();
         return this;
       },
-      pause: function () { occluded = true; stopLoop(); },
-      resume: function () { occluded = false; syncLoop(); },
+      pause: function () { paused = true; stopLoop(); },
+      resume: function () { paused = false; syncLoop(); },
       destroy: function () {
         running = false;
         stopLoop();
