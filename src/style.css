@@ -588,3 +588,9 @@ select option {
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
 }
+
+#importStatus:not(:empty) {
+    margin-top: 6px;
+    font-size: 12px;
+    color: #e0e8ff;
+}

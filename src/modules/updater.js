@@ -118,31 +118,42 @@ export async function showOnboardingOnce(config, saveConfigFn) {
     }, 9000);
 }
 
-export async function checkThemeContentUpdates(installedManifests = []) {
+let library = [];
+let availableUpdates = [];
+
+export function refreshThemeUpdateNotice(manifests) {
+    library = manifests;
     const notice = document.getElementById('themeUpdatesNotice');
     if (!notice) return;
+    availableUpdates = availableUpdates.filter(u =>
+        library.some(m => m.theme_id === u.id && (m.version || '') === u.installedVersion));
+    if (!availableUpdates.length) {
+        notice.style.display = 'none';
+        return;
+    }
+    const names = availableUpdates.map(u => u.title || u.id).join(', ');
+    notice.textContent = '';
+    const strong = document.createElement('strong');
+    strong.textContent = 'Wallpaper update available:';
+    notice.append(strong, ` ${names}. Open the Marketplace, go to `,
+        Object.assign(document.createElement('strong'), { textContent: 'My Vault' }),
+        ' and hit Apply to refresh.');
+    notice.style.display = 'block';
+}
 
+export async function checkThemeContentUpdates(installedManifests = []) {
+    refreshThemeUpdateNotice(installedManifests);
     const installed = installedManifests
         .filter(m => m.theme_id)
         .map(m => ({ id: m.theme_id, version: m.version || '' }));
-    if (installed.length === 0) return;
+    if (!installed.length) return;
 
     try {
         const { invoke } = await import('@tauri-apps/api/core');
         const data = await invoke('check_theme_updates_rust', { themes: installed });
-        const updates = data?.updates;
-        if (!Array.isArray(updates) || updates.length === 0) {
-            notice.style.display = 'none';
-            return;
-        }
-        const names = updates.map(u => u.title || u.id).join(', ');
-        notice.textContent = '';
-        const strong = document.createElement('strong');
-        strong.textContent = 'Wallpaper update available:';
-        notice.append(strong, ` ${names}. Open the Marketplace, go to `,
-            Object.assign(document.createElement('strong'), { textContent: 'My Vault' }),
-            ' and hit Apply to refresh.');
-        notice.style.display = 'block';
+        availableUpdates = Array.isArray(data?.updates) ? data.updates : [];
+        // The library may have changed while the check was in flight.
+        refreshThemeUpdateNotice(library);
     } catch (err) {
         console.log('[ThemeUpdates] check failed (offline?):', err);
     }

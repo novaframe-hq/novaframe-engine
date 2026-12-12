@@ -416,22 +416,36 @@ async function initSettingsUI() {
 
     const refreshBtn = document.getElementById('refreshThemeBtn');
     if (refreshBtn) {
+        const status = document.getElementById('importStatus');
+        let statusTimer;
         refreshBtn.addEventListener('click', async () => {
             if (refreshBtn.dataset.busy === 'true') return;
+            clearTimeout(statusTimer);
+            status.textContent = 'Checking wallpaper folder…';
             refreshBtn.dataset.busy = 'true';
             refreshBtn.disabled = true;
             refreshBtn.classList.add('spinning');
             try {
                 // 1. Unpack any pending .zip files in themes/
                 let results = [];
+                let importFailed = false;
                 try {
                     results = await invoke('unpack_pending_themes');
                 } catch (err) {
+                    importFailed = true;
                     console.warn('[Novaframe] unpack_pending_themes failed or non-critical error:', err);
                 }
 
                 // 2. Rescan themes directory to populate dropdown
-                await scanThemes();
+                const scanned = await scanThemes();
+                const count = state => results.filter(r => r.status === state).length;
+                const messages = [];
+                if (importFailed) messages.push('Couldn’t check ZIP files.');
+                if (count('installed')) messages.push(`${count('installed')} installed.`);
+                if (count('failed')) messages.push(`${count('failed')} failed. Check the ZIP files.`);
+                if (count('busy')) messages.push(`${count('busy')} still copying or locked. Try again shortly.`);
+                if (!scanned) messages.push('Couldn’t refresh the wallpaper list.');
+                status.textContent = messages.join(' ') || 'No new ZIP files found.';
 
                 // 3. If a new theme was installed, auto-select and activate it via ConfigManager
                 const installed = Array.isArray(results) ? results.find(r => r.status === 'installed') : null;
@@ -450,8 +464,10 @@ async function initSettingsUI() {
                     await emit('theme-reload');
                 } catch (_) {}
             } catch (e) {
+                status.textContent = 'Couldn’t finish refreshing wallpapers.';
                 console.error('[Novaframe] Refresh error:', e);
             } finally {
+                statusTimer = setTimeout(() => { status.textContent = ''; }, 8000);
                 refreshBtn.disabled = false;
                 delete refreshBtn.dataset.busy;
                 refreshBtn.classList.remove('spinning');
@@ -530,6 +546,7 @@ function initDeleteThemeButton() {
         // scanThemes auto-selects the first remaining theme when the active one
         // is gone, which is exactly the behaviour wanted here.
         delete ThemeManager.manifestCache[themePath];
+        refreshThemeUpdateNotice(ThemeManager.getInstalledManifests());
         if ((await ConfigManager.getTheme()) === themePath) {
             await ConfigManager.setTheme('');
         }
@@ -649,9 +666,7 @@ async function rotateToNextTheme() {
 async function scanThemes() {
     const selector = document.getElementById('themeSelector');
     if (!selector) return;
-    
-    selector.innerHTML = '<option value="" disabled selected>Select Wallpaper</option>';
-    
+
     try {
         const themesDir = await getThemesDir();
         console.log("[Novaframe] Scanning themes directory:", themesDir);
@@ -699,11 +714,12 @@ async function scanThemes() {
                 return null;
             }
         }));
+        const nextCache = {};
         const fragment = document.createDocumentFragment();
         for (const t of scanned) {
             if (!t) continue;
             const { themePath, label, mode, render_mode, custom_settings, theme_id, version } = t;
-            ThemeManager.manifestCache[themePath] = { label, mode, render_mode, custom_settings, theme_id, version };
+            nextCache[themePath] = { label, mode, render_mode, custom_settings, theme_id, version };
 
             const option = document.createElement('option');
             option.value = themePath;
@@ -711,9 +727,11 @@ async function scanThemes() {
             option.textContent = label;
             fragment.appendChild(option);
         }
-        selector.appendChild(fragment);
-
         const activeTheme = await ConfigManager.getTheme();
+        ThemeManager.manifestCache = nextCache;
+        refreshThemeUpdateNotice(ThemeManager.getInstalledManifests());
+        selector.innerHTML = '<option value="" disabled selected>Select Wallpaper</option>';
+        selector.appendChild(fragment);
         console.log("[Novaframe] Active theme from config:", activeTheme);
         
         let targetTheme = activeTheme;
@@ -744,9 +762,10 @@ async function scanThemes() {
                 ThemeManager.loadTheme(targetTheme);
             }
         }
-        
+        return true;
     } catch (e) {
         console.error("[Novaframe] scanThemes failed:", e);
+        return false;
     }
 }
 
@@ -1035,7 +1054,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 import {
     checkAndInstallUpdate,
     showOnboardingOnce,
-    checkThemeContentUpdates
+    checkThemeContentUpdates,
+    refreshThemeUpdateNotice
 } from './modules/updater.js';
 
 // Auto-Updater Integration DOM Bindings
