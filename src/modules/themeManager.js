@@ -10,6 +10,7 @@ import { getConfig } from './state.js';
 import { isMainWindow } from './windowEnv.js';
 import { enableMouseRelay, disableMouseRelay } from './mouseRelay.js';
 
+let pendingLoad = null;
 let _lastKnownOccluded = false;
 let _lastRelayedSettings = null;
 
@@ -94,7 +95,27 @@ export const ThemeManager = {
         throw new Error(`Manifest not found under ${themePath}`);
     },
 
-    async loadTheme(themePath, forceReload = false, configOverride = null) {
+    loadTheme(themePath, forceReload = false, configOverride = null) {
+        // Storage and Tauri events can arrive during the same manifest read.
+        if (!forceReload && pendingLoad && pendingLoad.path === themePath
+            && pendingLoad.config === configOverride) return pendingLoad.promise;
+
+        if (!forceReload && !configOverride && themePath === this.currentThemePath
+            && this.currentIframe?.isConnected) {
+            pendingLoad = null; // returning to the displayed theme cancels a pending switch
+            return Promise.resolve();
+        }
+
+        const request = { path: themePath, config: configOverride };
+        pendingLoad = request;
+        request.promise = this.applyTheme(request, forceReload).finally(() => {
+            if (pendingLoad === request) pendingLoad = null;
+        });
+        return request.promise;
+    },
+
+    async applyTheme(request, forceReload) {
+        const { path: themePath, config: configOverride } = request;
         if (!themePath) {
             if (this.currentThemePath === null && !this.currentManifest) return;
             this.unmountIframe();
@@ -112,6 +133,7 @@ export const ThemeManager = {
             return;
         }
 
+        if (pendingLoad !== request) return; // superseded during readManifest
         const manifest = parsed.manifest;
 
         if (manifestNeedsNewerEngine(manifest)) {

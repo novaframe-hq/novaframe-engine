@@ -420,6 +420,7 @@ async function initSettingsUI() {
         let statusTimer;
         refreshBtn.addEventListener('click', async () => {
             if (refreshBtn.dataset.busy === 'true') return;
+            const previousTheme = selector?.value;
             clearTimeout(statusTimer);
             status.textContent = 'Checking wallpaper folder…';
             refreshBtn.dataset.busy = 'true';
@@ -459,10 +460,12 @@ async function initSettingsUI() {
                     updateSettingsScope(installedPath);
                 }
 
-                // 4. Signal main window to reload/apply wallpaper
-                try {
-                    await emit('theme-reload');
-                } catch (_) {}
+                // A changed selection already emits theme-changed.
+                if (selector?.value === previousTheme) {
+                    try {
+                        await emit('theme-reload', previousTheme || null);
+                    } catch (_) {}
+                }
             } catch (e) {
                 status.textContent = 'Couldn’t finish refreshing wallpapers.';
                 console.error('[Novaframe] Refresh error:', e);
@@ -879,6 +882,19 @@ function confirmInPanel(message, confirmLabel = 'Confirm', variant = 'danger') {
 let engineApplyListenerRegistered = false;
 const applyQueue = [];
 let isProcessingApplyQueue = false;
+let activeInstall = null;
+
+// Rust emits theme-installed just before the apply command returns. Share
+// that scan only within this queue item, including a completed early scan.
+function activateInstalledTheme(path) {
+    if (activeInstall?.path === path) return activeInstall.promise;
+    const promise = scanThemes().then(async () => {
+        await ConfigManager.setTheme(path);
+        updateSettingsScope(path);
+    });
+    if (isProcessingApplyQueue) activeInstall = { path, promise };
+    return promise;
+}
 
 async function processApplyQueue() {
     if (isProcessingApplyQueue || applyQueue.length === 0) return;
@@ -900,14 +916,14 @@ async function processApplyQueue() {
 
             const themesDir = await getThemesDir();
             const absoluteThemePath = `${themesDir}/${installedThemeId}`;
-            await scanThemes();
-            await ConfigManager.setTheme(absoluteThemePath);
-            updateSettingsScope(absoluteThemePath);
+            await activateInstalledTheme(absoluteThemePath);
             console.log(TAG, stamp, 'ConfigManager.setTheme ok.');
         } catch (err) {
             console.error(TAG, stamp, '❌ handle_engine_apply failed:', err);
             const msg = typeof err === 'string' ? err : (err?.message ?? 'License verification failed.');
             await alertInPanel(msg);
+        } finally {
+            activeInstall = null;
         }
     }
 
@@ -974,7 +990,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         const newTheme = event.payload || null;
 
         if (isMainWindow()) {
-            if (newTheme === ThemeManager.currentThemePath) return;
             ThemeManager.loadTheme(newTheme);
         } else {
             ThemeManager.currentThemePath = newTheme;
@@ -982,9 +997,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
-    listen('theme-reload', () => {
-        if (isMainWindow() && ThemeManager.currentThemePath) {
-            ThemeManager.loadTheme(ThemeManager.currentThemePath, true);
+    listen('theme-reload', (event) => {
+        const path = event.payload || ThemeManager.currentThemePath;
+        if (isMainWindow() && path) {
+            ThemeManager.loadTheme(path, true);
         }
     });
 
@@ -992,12 +1008,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const absoluteThemePath = event.payload ? event.payload.replace(/\\/g, '/') : null;
         console.log("[Novaframe] Received theme-installed event with path:", absoluteThemePath);
         if (isSettingsWindow()) {
-            await scanThemes();
-            await ConfigManager.setTheme(absoluteThemePath);
-            updateSettingsScope(absoluteThemePath);
+            await activateInstalledTheme(absoluteThemePath);
         } else {
-            await ConfigManager.setTheme(absoluteThemePath);
-            ThemeManager.loadTheme(absoluteThemePath);
+            ThemeManager.loadTheme(absoluteThemePath, true);
         }
     });
 
