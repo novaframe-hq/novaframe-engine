@@ -3,6 +3,7 @@ import { check as updaterCheck } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { isMainWindow, isSettingsWindow } from './windowEnv.js';
 
+let updateInProgress = false;
 let updateInstalledPendingRestart = false;
 
 export async function relaunchApp() {
@@ -30,12 +31,15 @@ export async function checkAndInstallUpdate({ silent }) {
         }
     };
 
+    if (updateInProgress) return;
     if (updateInstalledPendingRestart) {
         setBtnText('Restarting...');
         await relaunchApp();
         return;
     }
 
+    updateInProgress = true;
+    if (updateBtn) updateBtn.disabled = true;
     setBtnText('Checking for updates...');
 
     try {
@@ -86,6 +90,9 @@ export async function checkAndInstallUpdate({ silent }) {
             return;
         }
         throw err;
+    } finally {
+        updateInProgress = false;
+        if (updateBtn) updateBtn.disabled = false;
     }
 }
 
