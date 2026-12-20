@@ -4,7 +4,28 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 pub static LAST_DEEPLINK_SEEN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-pub static PENDING_DEEPLINK_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Delivery state for `novaframe://apply` tokens, guarded by ONE mutex so
+/// readiness and the buffered token can never disagree (the old design had
+/// them in separate locks: an emit could race the flush that reads pending).
+///
+/// Invariant: `listener_ready && pending.is_some()` is unreachable — attach
+/// always takes pending, and buffering always happens with the listener
+/// disarmed. That is what makes an older in-flight emit unable to overwrite
+/// a newer buffered token.
+pub struct DeliveryState {
+    /// True once the settings webview has bound its `engine-apply-theme`
+    /// listener (set by `flush_pending_deeplink`, cleared on detach/emit
+    /// failure). Cold-start arrivals arrive before this and must buffer.
+    pub listener_ready: bool,
+    /// Newest not-yet-delivered token. Latest token wins.
+    pub pending: Option<String>,
+}
+
+pub static DELIVERY: Mutex<DeliveryState> = Mutex::new(DeliveryState {
+    listener_ready: false,
+    pending: None,
+});
 
 pub static SETTINGS_PANEL_LOCKED: AtomicBool = AtomicBool::new(false);
 pub static SETTINGS_PANEL_EXPANDED: AtomicBool = AtomicBool::new(false);
