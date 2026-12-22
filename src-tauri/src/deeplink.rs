@@ -105,8 +105,18 @@ fn is_duplicate(seen: &mut Option<(String, Instant)>, token: &str, now: Instant)
     false
 }
 
+// Incoming deep links can contain an authorization token. Log only a fixed
+// receipt label, never any user-controlled URL content.
+fn deeplink_receipt_log(url_str: &str) -> &'static str {
+    if url_str.starts_with("novaframe://apply") {
+        "[deeplink] received apply URL"
+    } else {
+        "[deeplink] received unsupported URL"
+    }
+}
+
 pub fn process_deeplink_url(app: &tauri::AppHandle, url_str: &str) {
-    dlog(app, &format!("[deeplink] received: {}", url_str));
+    dlog(app, deeplink_receipt_log(url_str));
     if url_str.starts_with("novaframe://apply") {
         let parsed = match tauri::Url::parse(url_str) {
             Ok(u) => u,
@@ -190,6 +200,18 @@ mod tests {
     use std::sync::{mpsc, Arc, Barrier, Mutex};
     use std::thread;
     use std::time::Duration;
+
+    #[test]
+    fn receipt_log_never_contains_deeplink_payload() {
+        assert_eq!(
+            deeplink_receipt_log("novaframe://apply?token=synthetic-test-secret"),
+            "[deeplink] received apply URL"
+        );
+        assert_eq!(
+            deeplink_receipt_log("unsupported://token=synthetic-test-secret"),
+            "[deeplink] received unsupported URL"
+        );
+    }
 
     fn new_state() -> DeliveryState {
         DeliveryState {
