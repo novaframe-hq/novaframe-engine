@@ -11,3 +11,9 @@ The native engine's compact dark/blue control panel is separate from the green m
 
 - Where applicable, prefer smooth dropdown/menu, accordion and disclosure expansion and collapse, with a subtle chevron/arrow transition and consistent hover/focus feedback. Keep transitions short (roughly 150–220 ms, ease-in-out where appropriate), responsive and performance-safe; preserve keyboard operation, correct ARIA state, focus behavior and native fallback. Respect reduced motion (instant interaction), and avoid adding an animation dependency solely for these controls.
 - Where appropriate, use gentle ease-in-out smooth scrolling for same-page CTA/button and anchor navigation, accounting for sticky/fixed-header offsets so targets and focus are visible. Preserve natural wheel, touch, keyboard and native navigation, use instant movement under reduced motion, and do not globally hijack scrolling; header persistence is design-specific, not a universal rule.
+- Aim for smooth 60fps opening and closing of dropdowns, menus, accordions and disclosures on a representative device (about 16.7ms per frame at 60Hz). Check both directions and rapid reversal, minimize unnecessary layout/paint work, and retain instant/native reduced-motion fallback. Treat 60fps as a tested target, not a universal hardware guarantee.
+
+## Interface hierarchy and copy
+
+- Avoid eyebrow labels above headings by default. Use one only if it adds real customer value, necessary context, or useful semantic step/index/status information; let the main heading stand on its own and avoid redundant microcopy.
+- For comparable table, list and pricing rows, align labels, values and actions vertically, use equal heights and consistent horizontal padding where content permits, and wrap naturally on narrow screens. Subtle hover feedback may improve scanning even on informational rows, without implying clickability, adding focus/tab stops or causing layout shifts.
