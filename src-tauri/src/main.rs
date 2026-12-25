@@ -658,6 +658,31 @@ fn desktop_is_covered() -> bool {
 
 
 
+#[cfg(any(target_os = "macos", test))]
+struct VisibilityPollPermit(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(any(target_os = "macos", test))]
+impl VisibilityPollPermit {
+    fn try_acquire(
+        pending: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        shutdown: &std::sync::atomic::AtomicBool,
+    ) -> Option<Self> {
+        if shutdown.load(Ordering::Relaxed)
+            || pending.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err()
+        {
+            return None;
+        }
+        Some(Self(pending.clone()))
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Drop for VisibilityPollPermit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     {
@@ -923,14 +948,24 @@ fn main() {
                     let logged_first_occ = std::sync::Arc::new(AtomicBool::new(false));
                     let last_fs = std::sync::Arc::new(AtomicBool::new(false));
                     let logged_first_fs = std::sync::Arc::new(AtomicBool::new(false));
-                    loop {
+                    let pending = std::sync::Arc::new(AtomicBool::new(false));
+                    while !state::SHUTDOWN_SIGNAL.load(Ordering::Relaxed) {
                         std::thread::sleep(std::time::Duration::from_millis(1000));
+                        // Bound queued work when AppKit's event loop is busy.
+                        let Some(permit) = VisibilityPollPermit::try_acquire(&pending, &state::SHUTDOWN_SIGNAL) else {
+                            continue;
+                        };
                         let logged_first_occ = logged_first_occ.clone();
                         let logged_first_fs = logged_first_fs.clone();
                         let h = occ_handle.clone();
                         let last_occ = last_occ.clone();
                         let last_fs = last_fs.clone();
                         let _ = occ_handle.run_on_main_thread(move || {
+                            // Release even when dispatch is discarded or shutdown skips the poll.
+                            let _permit = permit;
+                            if state::SHUTDOWN_SIGNAL.load(Ordering::Relaxed) {
+                                return;
+                            }
                             if let Some(w) = h.get_webview_window("main") {
                                 // ── Occlusion state (currently always false for
                                 //    desktop-level windows; kept for future use) ──
@@ -1345,6 +1380,43 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::installer::is_safe_theme_name;
+
+    #[test]
+    fn visibility_poll_only_allows_one_outstanding_callback() {
+        use std::sync::{atomic::AtomicBool, Arc};
+        use super::VisibilityPollPermit;
+
+        let pending = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let permit = VisibilityPollPermit::try_acquire(&pending, &shutdown).unwrap();
+        let other_pending = pending.clone();
+        let other_shutdown = shutdown.clone();
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                assert!(VisibilityPollPermit::try_acquire(&other_pending, &other_shutdown).is_none());
+            }
+        }).join().unwrap();
+
+        // Callback completion releases the permit, even on another thread.
+        std::thread::spawn(move || drop(permit)).join().unwrap();
+        assert!(VisibilityPollPermit::try_acquire(&pending, &shutdown).is_some());
+    }
+
+    #[test]
+    fn visibility_poll_dropped_callback_releases_permit_and_shutdown_blocks_new_work() {
+        use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+        use super::VisibilityPollPermit;
+
+        let pending = Arc::new(AtomicBool::new(false));
+        let shutdown = AtomicBool::new(false);
+        let permit = VisibilityPollPermit::try_acquire(&pending, &shutdown).unwrap();
+        let discarded_callback = move || drop(permit);
+        drop(discarded_callback);
+        let permit = VisibilityPollPermit::try_acquire(&pending, &shutdown).unwrap();
+        shutdown.store(true, Ordering::Relaxed);
+        drop(permit);
+        assert!(VisibilityPollPermit::try_acquire(&pending, &shutdown).is_none());
+    }
 
     #[test]
     fn rejects_path_traversal_and_separators() {
