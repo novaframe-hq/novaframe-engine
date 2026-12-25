@@ -86,17 +86,30 @@ jobs:
 
           # First-run provisioning attempts an analytics ping. Keep the actual
           # fresh-profile smoke, but run it in an empty network namespace as the runner user.
-          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups -- \
+          # Enable only the private loopback for localhost-dependent GUI services.
+          sudo unshare --net -- bash -euo pipefail -c '
+            test "$(readlink /proc/self/ns/net)" != "$1"
+            shift
+            ip link set dev lo up
+            exec "$@"
+          ' offline-smoke "$(readlink /proc/self/ns/net)" \
+            setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups -- \
             env HOME="$HOME" XDG_DATA_HOME="$XDG_DATA_HOME" APP_DATA="$APP_DATA" LOG_FILE="$LOG_FILE" \
             NO_AT_BRIDGE="$NO_AT_BRIDGE" LIBGL_ALWAYS_SOFTWARE="$LIBGL_ALWAYS_SOFTWARE" \
             WEBKIT_DISABLE_COMPOSITING_MODE="$WEBKIT_DISABLE_COMPOSITING_MODE" \
             HOST_NET_NS="$(readlink /proc/self/ns/net)" SMOKE_UID="$(id -u)" \
-            dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24" bash -euo pipefail -c '
+            xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- bash -euo pipefail -c '
             test "$(id -u)" -eq "$SMOKE_UID"
             test "$(id -u)" -ne 0
             test "$(readlink /proc/self/ns/net)" != "$HOST_NET_NS"
             test "$(tail -n +3 /proc/net/dev | wc -l)" -eq 1
             grep -q "^[[:space:]]*lo:" /proc/net/dev
+            ip -o link show dev lo | grep -Eq "(^|,)UP(,|>)"
+            routes4=$(ip route show default)
+            routes6=$(ip -6 route show default)
+            test -z "$routes4"
+            test -z "$routes6"
+            test -n "$DISPLAY"
             echo "Verified isolated network namespace (loopback only)"
             echo "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-<unset>}"
             ./src-tauri/target/release/novaframe_engine &
@@ -110,7 +123,10 @@ jobs:
             ready=0
             for i in $(seq 1 30); do
               if ! kill -0 "$app_pid" 2>/dev/null; then
-                echo "::error::novaframe_engine exited prematurely at tick ${i}s"
+                rc=0
+                wait "$app_pid" || rc=$?
+                echo "::error::novaframe_engine exited prematurely at tick ${i}s (exit code $rc)"
+                [ -f "$LOG_FILE" ] && cat "$LOG_FILE"
                 exit 1
               fi
               if [ -f "$LOG_FILE" ] && grep -q "\[Novaframe\] main POST-underlay:" "$LOG_FILE"; then
