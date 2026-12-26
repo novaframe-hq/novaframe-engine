@@ -73,7 +73,7 @@ jobs:
           printf '%s  age.tar.gz\n' "$digest" | shasum -a 256 -c -
           tar -xzf age.tar.gz
           test "$(./age/age --version)" = v1.4.0
-      - name: Build universal app and archive (no signing key)
+      - name: Build, seal and archive universal app (no updater key)
         shell: bash
         run: |
           set -euo pipefail
@@ -85,8 +85,21 @@ jobs:
           bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos/Novaframe.app"
           test -d "$bundle"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$VERSION"
-          mkdir "$RUNNER_TEMP/nova-stage/plain"
-          tar -czf "$RUNNER_TEMP/nova-stage/plain/Novaframe.app.tar.gz" -C "$(dirname "$bundle")" Novaframe.app
+          stage="$RUNNER_TEMP/nova-stage"
+          # An ad-hoc Mach-O signature alone does not seal an .app. This is
+          # private QA code signing, not Developer ID or notarization.
+          /usr/bin/codesign --force --sign - --timestamp=none --entitlements src-tauri/entitlements.plist "$bundle"
+          test -f "$bundle/Contents/_CodeSignature/CodeResources"
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "$bundle"
+          /usr/bin/codesign --display --entitlements - --xml "$bundle" > "$stage/bundle-entitlements.plist"
+          python3 -c 'import plistlib,sys; sys.exit(0 if plistlib.load(open(sys.argv[1], "rb")) == plistlib.load(open(sys.argv[2], "rb")) else "Bundle entitlements mismatch")' src-tauri/entitlements.plist "$stage/bundle-entitlements.plist"
+          mkdir "$stage/plain" "$stage/roundtrip"
+          archive="$stage/plain/Novaframe.app.tar.gz"
+          tar -czf "$archive" -C "$(dirname "$bundle")" Novaframe.app
+          tar -xzf "$archive" -C "$stage/roundtrip"
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "$stage/roundtrip/Novaframe.app"
+          chmod a-w "$archive"
+          shasum -a 256 "$archive" > "$stage/archive.sha256"
       - name: Sign only the exact archive using existing updater key
         shell: bash
         env:
@@ -97,15 +110,18 @@ jobs:
           umask 077
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
           archive="$RUNNER_TEMP/nova-stage/plain/Novaframe.app.tar.gz"
+          shasum -a 256 -c "$RUNNER_TEMP/nova-stage/archive.sha256"
           # No verbose output or key arguments. Never upload signer logs.
           node_modules/.bin/tauri signer sign --app-version "$VERSION" "$archive" > "$RUNNER_TEMP/nova-stage/signer.log" 2>&1
           test -s "$archive.sig"
+          shasum -a 256 -c "$RUNNER_TEMP/nova-stage/archive.sha256"
       - name: Encrypt only explicit QA files (no signing key)
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           stage="$RUNNER_TEMP/nova-stage"
+          shasum -a 256 -c "$stage/archive.sha256"
           cd "$stage/plain"
           printf 'source_sha=%s\nworkflow_sha=%s\nrun_id=%s\nversion=%s\n' "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$VERSION" > PROVENANCE
           shasum -a 256 Novaframe.app.tar.gz Novaframe.app.tar.gz.sig PROVENANCE > SHA256SUMS
