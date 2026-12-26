@@ -18,6 +18,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    environment: nova-public-release-staging
     permissions:
       contents: write
     outputs:
@@ -28,6 +29,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
           REF_PROTECTED: ${{ github.ref_protected }}
+          STAGING_APPROVED_SHA: ${{ vars.NOVA_PUBLIC_STAGING_APPROVED_SHA }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = novaframe-hq/novaframe-engine
@@ -36,6 +38,7 @@ jobs:
           test "$REF_PROTECTED" = true
           test "$SOURCE_SHA" = "$GITHUB_SHA"
           test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$STAGING_APPROVED_SHA" = "$GITHUB_SHA"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -48,6 +51,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node --test tests/release-contract.test.mjs
           PYTHONDONTWRITEBYTECODE=1 python3 tests/verify-release-assets.test.py
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/verify-linux-packages.test.py
           VERSION=$(jq -r .version src-tauri/tauri.conf.json)
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           TAG="app-v$VERSION"
@@ -67,6 +71,7 @@ jobs:
 
   release:
     needs: prepare
+    environment: nova-public-release-staging
     permissions:
       contents: write
     timeout-minutes: 20
@@ -83,6 +88,24 @@ jobs:
             args: '--bundles deb,rpm --config {"bundle":{"createUpdaterArtifacts":false}}'
     runs-on: ${{ matrix.platform }}
     steps:
+      - name: Require staging approval before dependencies or signer access
+        shell: bash
+        env:
+          STAGING_APPROVED_SHA: ${{ vars.NOVA_PUBLIC_STAGING_APPROVED_SHA }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$REF_PROTECTED" = true
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$STAGING_APPROVED_SHA" = "$GITHUB_SHA"
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          test "$(jq -r .draft <<< "$draft")" = true
+          test "$(jq -r .target_commitish <<< "$draft")" = "$GITHUB_SHA"
+          test "$(jq -r .tag_name <<< "$draft")" = "app-v$VERSION"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -106,28 +129,29 @@ jobs:
             rpm \
             libayatana-appindicator3-1
       - name: setup node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
+          toolchain: stable
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - name: install frontend dependencies
         run: npm ci
       - name: build tauri app
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # verified v0 commit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Updater artifact signing (minisign). The matching pubkey lives in
           # src-tauri/tauri.conf.json. Key has no password.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ matrix.platform != 'ubuntu-22.04' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
           # Explicit ad-hoc bundle signing, not Developer ID or notarization.
           APPLE_SIGNING_IDENTITY: ${{ matrix.platform == 'macos-latest' && '-' || '' }}
         with:
-          tagName: app-v__VERSION__
-          releaseName: 'Novaframe Engine v__VERSION__'
+          tagName: app-v${{ needs.prepare.outputs.version }}
+          releaseName: Novaframe Engine v${{ needs.prepare.outputs.version }}
           releaseBody: 'See the assets to download this version and install.'
           releaseId: ${{ needs.prepare.outputs.release_id }}
           # The complete release is verified in a separate, owner-approved job.
@@ -135,8 +159,33 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
-  publish:
+  verify-linux:
     needs: [prepare, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      hashes: ${{ steps.packages.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read Linux package metadata without installing packages
+        id: packages
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/linux-release"
+          gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/linux-release" --pattern '*.deb' --pattern '*.rpm'
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          python3 scripts/verify-linux-packages.py "$RUNNER_TEMP/linux-release" "$VERSION"
+          echo "hashes=$(cd "$RUNNER_TEMP/linux-release" && sha256sum *.deb *.rpm | base64 -w 0)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+
+  publish:
+    needs: [prepare, release, verify-linux]
     runs-on: macos-latest
     timeout-minutes: 20
     permissions:
@@ -167,6 +216,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          VERIFIED_LINUX_HASHES: ${{ needs.verify-linux.outputs.hashes }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -178,6 +228,8 @@ jobs:
           brew install minisign
           mkdir "$RUNNER_TEMP/verified-release"
           gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/verified-release"
+          test -n "$VERIFIED_LINUX_HASHES"
+          (cd "$RUNNER_TEMP/verified-release" && printf '%s' "$VERIFIED_LINUX_HASHES" | base64 -D | shasum -a 256 -c -)
           python3 scripts/verify-release-assets.py "$RUNNER_TEMP/verified-release" "$VERSION" "$GITHUB_REPOSITORY"
           shasum -a 256 "$RUNNER_TEMP/verified-release"/* > "$RUNNER_TEMP/verified-release.sha256"
           echo "installer_hashes=$(cd "$RUNNER_TEMP/verified-release" && shasum -a 256 *.exe *.dmg *.deb *.rpm | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
@@ -201,6 +253,10 @@ jobs:
           # Do not publish if someone created a competing tag during staging.
           refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/app-v$VERSION" --jq '.[].ref')
           test -z "$refs"
+          # Create the exact tag while draft is still unpublished, then verify its commit.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/app-v$VERSION" -f sha="$GITHUB_SHA" --silent
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/app-v$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .draft)" = true
           gh release edit "app-v$VERSION" --draft=false --latest --repo "$GITHUB_REPOSITORY"
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)" = "$RELEASE_ID"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/app-v$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
