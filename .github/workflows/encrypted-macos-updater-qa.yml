@@ -1,0 +1,128 @@
+# Owner-approved public recipient pinned. Do not merge or dispatch until the
+# review environment and exact workflow commit are independently approved.
+name: Encrypted macOS updater QA (private bytes)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: encrypted-macos-updater-qa-0.4.18
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: 14d69eedf74ecbdd9415439441743321d39de52f
+  VERSION: 0.4.18
+  # One-use age v1.4 hybrid public recipient; private identity remains local.
+  # SHA256 of recipient plus newline: f4ba5cb1b42f461966f8fae0a636d8308b043962552efed92f664a8d53bdcb6f
+  QA_RECIPIENT: age1pq1833ttz4twsxmyvu35ag9d6j3ksn29dq4gz4qdpdzjexfaergwd7x5f6q2p5g5q06wy9a0gxww0e3rg38wn4rx8xrqp4d3rqmqzcun7d4npfj8px6qn9h0vpmyx3j8hc5prxv8v67aw76sgdw7gxxmjv30temtpf2etzwvuj0wemux25204h0v3zq9qh9nkqyz45st29q4wwp4369h2cqq6q22swvs0rqd95yqgk45d4mnpz4ukst9fxu8qt6w92jtzp73fc0a8z8m30q3pfg5rrulf0k6p4huzge076krysc5cwnd3qlrz6gajpvhr3pefcq5gs4s2k4tzzrzkfsacmhgjpaqadunyu04xjz3e2cxkpm92dw4tkkrgfdm7p49vacuxuk2vt7znj62qq6kq72dyxrf4lj5mglhvh54whjkdj68vcg8chjwln58pfvjg37j3jh5yaf636ghc6l2p5zwxcg5v99us3q5zu48x6psttfrwd9yxe2quvs3nwqvdnlc4hfgsykqpqjd5f9m8xswxe04p88je9wyey272zkh3zxjjy0klzhdsls0ujmep3cz65es4sadrzx7rrfl9qtvhu6geze8dzre0nzvg47tk93y7nqeauz2gj3d285kg9kjcul342939z48fs003gap3vh8qrmx3uf9cjmfuhaqf70660jhcg8n6zh9n7fcpu923ja72dq7dd7d85tkmtj9l65p8f29zuyuf5uxxkv4xy6wpagk55gy5dknqsj0jcfu0zffmp3yk8mgwuadfesaj72nr8jvctxpsxuyvhug6et7dstxeyqzva52k4evk5sy2ztc6cktxrhefv8kq809r9nj54d6gfff7y59pwzwqwap2lkhqp0883q46m2rdpz92cdczqq2yjvl072ecsfwxg559zcycd56ank9ua6jvuc2x202e20822hffuec7ev7l2jys9yrdszhzlc93ag5lppch2ggmnp2vhe8y9cjwrexqvj32pyh5naqxkxuqvnamzxuwnfncurrjv4kzdcep9ypuc5yq7zdktzvmt8vkjz838t4j5yctj4hxku9pch2ehn7cngcs20z5u6qjv6g84xcc250qqrrd32w8sy4syr9sy38j5lsmqgc9du2yzxfd869anuyvdvcfl0n6ayvlz9jguq4hr9psfvavt4ppqux32r9ccsk3wwgxngmy6uyqk8tudtvy6cezxudxv8u9ttn329zjafjsj6eg5d4yvxsxae6e3ngdr4fer8tujkprpk8jnuz76lu4rxpcp92qlhywrrzc795fm5ezcv6gtr9hrp49vr2j9rxsj5wx3cl5f8ral4j4xlx5gue4spuk465kpmgnmskszujq67j3c28jf4ynkydsvtnvdlw4npkj27dm4np5f2zjnjd8v959e7d6ul7w6snrqj9g3lhr07cwmdkygurupsvsq5gus0gpehjqzgrgrf3yjnda0fns9v22afuqfjt0x0s93h8elp0c7ndxp620z496dr9s7yx4he3j08y2f43xfgtcuzcqsp4hrmwqkysrwjeq7l0hy2h5f43yw6k4csns3xs4vf98y05akps7evc4g72r0kk2vdgzzugut5xhxxkl5yqx473drrdata8ctm8vftx20gx0u3velgk6pla3gtufq383elrn5gqsnawupsyp5e9k7ks37pedequf77lg7re3us33aj55pq2r24gdujzpc65se37ynktacdjwjxglr5rx5mpm9ychcsv6234whpdwyetgf9nlxgwwgurzpfzp5f69nc67m54jwzwkpgdem9km9d4jg2ye8lvwv2k9ulvfag5rfdnep3dp22a3yyux0lcun86h2dqg59qkavun0qsmsvtpklhdchcjr497apt3c7rdp3jx3vrq3lsut8ye4fxyfndx8t
+
+jobs:
+  stage:
+    environment: nova-encrypted-updater-qa
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fail closed before checkout or secret access
+        shell: bash
+        env:
+          REF_PROTECTED: ${{ github.ref_protected }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          QA_APPROVED: ${{ vars.NOVA_ENCRYPTED_QA_APPROVED }}
+          APPROVED_WORKFLOW_SHA: ${{ vars.NOVA_ENCRYPTED_QA_WORKFLOW_SHA }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = novaframe-hq/novaframe-engine
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$REF_PROTECTED" = true
+          test "$WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/encrypted-macos-updater-qa.yml@refs/heads/main"
+          test "$QA_APPROVED" = true
+          [[ "$APPROVED_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$GITHUB_WORKFLOW_SHA" = "$APPROVED_WORKFLOW_SHA"
+          [[ "$QA_RECIPIENT" =~ ^age1pq1[a-z0-9]+$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Verify source and install pinned encryption binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(node -p 'require("./package.json").version')" = "$VERSION"
+          test "$(node -p 'require("./src-tauri/tauri.conf.json").version')" = "$VERSION"
+          umask 077
+          mkdir "$RUNNER_TEMP/nova-stage"
+          case "$(uname -m)" in
+            arm64) arch=arm64; digest=4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876 ;;
+            x86_64) arch=amd64; digest=1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade ;;
+            *) exit 1 ;;
+          esac
+          filename="age-v1.4.0-darwin-$arch.tar.gz"
+          cd "$RUNNER_TEMP/nova-stage"
+          curl --fail --silent --show-error --location "https://github.com/FiloSottile/age/releases/download/v1.4.0/$filename" -o age.tar.gz
+          printf '%s  age.tar.gz\n' "$digest" | shasum -a 256 -c -
+          tar -xzf age.tar.gz
+          test "$(./age/age --version)" = v1.4.0
+      - name: Build universal app and archive (no signing key)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          npm ci
+          test "$(node_modules/.bin/tauri --version)" = "tauri-cli 2.12.3"
+          npm run tauri -- build --target universal-apple-darwin --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          git diff --exit-code
+          bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos/Novaframe.app"
+          test -d "$bundle"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$VERSION"
+          mkdir "$RUNNER_TEMP/nova-stage/plain"
+          tar -czf "$RUNNER_TEMP/nova-stage/plain/Novaframe.app.tar.gz" -C "$(dirname "$bundle")" Novaframe.app
+      - name: Sign only the exact archive using existing updater key
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          archive="$RUNNER_TEMP/nova-stage/plain/Novaframe.app.tar.gz"
+          # No verbose output or key arguments. Never upload signer logs.
+          node_modules/.bin/tauri signer sign --app-version "$VERSION" "$archive" > "$RUNNER_TEMP/nova-stage/signer.log" 2>&1
+          test -s "$archive.sig"
+      - name: Encrypt only explicit QA files (no signing key)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$RUNNER_TEMP/nova-stage"
+          cd "$stage/plain"
+          printf 'source_sha=%s\nworkflow_sha=%s\nrun_id=%s\nversion=%s\n' "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$VERSION" > PROVENANCE
+          shasum -a 256 Novaframe.app.tar.gz Novaframe.app.tar.gz.sig PROVENANCE > SHA256SUMS
+          mkdir "$stage/ciphertext"
+          tar -czf - Novaframe.app.tar.gz Novaframe.app.tar.gz.sig PROVENANCE SHA256SUMS | "$stage/age/age" -r "$QA_RECIPIENT" -o "$stage/ciphertext/novaframe-macos-qa.tar.gz.age"
+          test -s "$stage/ciphertext/novaframe-macos-qa.tar.gz.age"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: novaframe-encrypted-macos-qa
+          path: ${{ runner.temp }}/nova-stage/ciphertext/novaframe-macos-qa.tar.gz.age
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Remove runner-local QA plaintext and signer log
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TEMP"
+          rm -rf -- "$RUNNER_TEMP/nova-stage"
