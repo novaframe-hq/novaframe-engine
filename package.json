@@ -2,9 +2,10 @@
   "name": "novaframe-engine",
   "private": true,
   "//version": "Keep in sync with src-tauri/Cargo.toml and src-tauri/tauri.conf.json on every release.",
-  "version": "0.4.17",
+  "version": "0.4.18",
   "type": "module",
   "scripts": {
+    "test": "node --test tests/*.test.mjs",
     "build": "esbuild src/app.js --bundle --outfile=src/app.bundle.js --platform=browser --target=es2020 --format=iife",
     "watch": "esbuild src/app.js --bundle --outfile=src/app.bundle.js --platform=browser --target=es2020 --format=iife --watch",
     "tauri": "tauri"

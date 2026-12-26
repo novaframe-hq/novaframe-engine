@@ -931,6 +931,7 @@ async function processApplyQueue() {
 }
 
 let unlistenEngineApply = null;
+let applyEventsSeen = 0;
 
 async function registerEngineApplyListener() {
     if (engineApplyListenerRegistered) return;
@@ -938,6 +939,7 @@ async function registerEngineApplyListener() {
 
     try {
         unlistenEngineApply = await listen('engine-apply-theme', (event) => {
+            applyEventsSeen++;
             const token = event?.payload;
             if (token) {
                 applyQueue.push(token);
@@ -946,12 +948,39 @@ async function registerEngineApplyListener() {
         });
     } catch (err) {
         console.error('[Main] Failed to listen to engine-apply-theme:', err);
+        // Never flush without a live listener: a token handed over now would
+        // be consumed with nothing to apply it. Stay disarmed (Rust buffers
+        // arrivals) and retry so buffered tokens are not stranded.
+        engineApplyListenerRegistered = false;
+        setTimeout(registerEngineApplyListener, 1000);
+        return;
     }
 
-    invoke('flush_pending_deeplink').catch(() => {});
+    // Only now that listen() succeeded does Rust hand back any token buffered
+    // while this webview was loading (cold-start deep links). Returned
+    // directly, so it cannot be delivered twice.
+    // Ordering guard: Rust releases its lock before responding, so a warm
+    // event can reach this listener before the flush response. Every event
+    // this listener receives is newer than the flushed token (it was buffered
+    // before the listener armed), so applying the flushed token after any of
+    // them would leave an older wallpaper applied last. Any event since this
+    // synchronous capture point supersedes it — drop it.
+    const eventsAtFlush = applyEventsSeen;
+    invoke('flush_pending_deeplink')
+        .then((token) => {
+            if (token && applyEventsSeen === eventsAtFlush) {
+                applyQueue.push(token);
+                processApplyQueue();
+            }
+        })
+        .catch(() => {});
 }
 
 window.addEventListener('beforeunload', () => {
+    // Reload/teardown: disarm Rust's emit path so arrivals hitting the gap
+    // buffer for the next registration instead of firing into a
+    // listener that no longer exists.
+    invoke('js_listener_detached').catch(() => {});
     if (typeof unlistenEngineApply === 'function') {
         unlistenEngineApply();
         unlistenEngineApply = null;

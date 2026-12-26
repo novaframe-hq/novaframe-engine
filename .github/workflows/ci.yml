@@ -101,5 +101,7 @@ jobs:
           node-version: 20
       - name: install dependencies
         run: npm ci
+      - name: test JavaScript deep-link regressions
+        run: npm test
       - name: build bundle
         run: npm run build
