@@ -20,8 +20,13 @@ Owner review required:
 - Confirm protected main and create environment nova-encrypted-updater-qa with
   required reviewers and branch policy restricted to protected main. Do not rely
   on environment name alone. Set environment variable
-  NOVA_ENCRYPTED_QA_APPROVED=true only after review. Verify which secret scope
-  is selected; no replacing or moving original key.
+  NOVA_ENCRYPTED_QA_APPROVED=true only after review. After the reviewed workflow
+  is merged, set environment-only NOVA_ENCRYPTED_QA_WORKFLOW_SHA to the actual
+  full default-branch workflow commit SHA. The guard checks GITHUB_WORKFLOW_SHA
+  independently of the pinned application SOURCE_SHA. Verify neither approval
+  variable exists at repository or organisation scope, and verify required
+  reviewers and protected-branch policy in the actual environment settings.
+  Verify which secret scope is selected; no replacing or moving original key.
 - On disposable Air only, after approval, use trusted age v1.4.0 to generate a
   fresh hybrid recipient/identity into mode-600 storage. Share only age public
   recipient with the reviewer: never share, upload or paste private identity.
@@ -39,11 +44,19 @@ Owner review required:
 After successful run, owner decrypts ciphertext locally on Air; verify exact
 source/workflow/run provenance, SHA256SUMS, artifact signature against the
 original pinned public key via genuine Tauri updater, and normal Gatekeeper.
-Use modified QA-only exact 0.4.17 baseline with private trusted HTTPS fixture,
-not production URL or installed production app. Construct fixture manifest
-from exact staged signature/archive; only local URLs and actual version. Do
-not disable TLS or Gatekeeper. Install, restart, fully quit/relaunch, confirm
-theme/settings and exact version. Stop on signature or Gatekeeper refusal.
+Build the QA-only baseline from exact released 0.4.17 SHA
+f2c8ec7be351a30c882694e3bcc2c6081388d9f9 with only its updater endpoint list
+replaced by a private, trusted HTTPS fixture (remove both production endpoints,
+including GitHub fallback). Preserve version and original updater public key.
+This is a modified test baseline, not the unmodified stock 0.4.17 release binary.
+Do not replace the installed production app. Construct fixture manifest from the
+exact staged signature/archive; only private URLs and actual version. A nonempty
+signature file is not cryptographic proof. The genuine updater must verify it
+against the unchanged pinned public key. Check extracted Info.plist version and
+provenance. Do not disable TLS or Gatekeeper. Install, restart, fully quit/relaunch,
+confirm theme/settings and exact version. After update the unmodified 0.4.18
+contains production endpoints again: block non-loopback egress before relaunch
+and do not run a follow-up production check. Stop on signature or Gatekeeper refusal.
 A separate reviewed promotion path would have to preserve exact tested signed
 archive; existing immediate-publication workflow does not do that.
 

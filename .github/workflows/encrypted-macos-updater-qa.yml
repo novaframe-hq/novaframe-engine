@@ -30,6 +30,7 @@ jobs:
           REF_PROTECTED: ${{ github.ref_protected }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           QA_APPROVED: ${{ vars.NOVA_ENCRYPTED_QA_APPROVED }}
+          APPROVED_WORKFLOW_SHA: ${{ vars.NOVA_ENCRYPTED_QA_WORKFLOW_SHA }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = novaframe-hq/novaframe-engine
@@ -38,8 +39,10 @@ jobs:
           test "$REF_PROTECTED" = true
           test "$WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/encrypted-macos-updater-qa.yml@refs/heads/main"
           test "$QA_APPROVED" = true
+          [[ "$APPROVED_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$GITHUB_WORKFLOW_SHA" = "$APPROVED_WORKFLOW_SHA"
           [[ "$QA_RECIPIENT" =~ ^age1pq1[a-z0-9]+$ ]]
-      - uses: actions/checkout@11bd5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
@@ -115,3 +118,11 @@ jobs:
           path: ${{ runner.temp }}/nova-stage/ciphertext/novaframe-macos-qa.tar.gz.age
           retention-days: 1
           if-no-files-found: error
+
+      - name: Remove runner-local QA plaintext and signer log
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TEMP"
+          rm -rf -- "$RUNNER_TEMP/nova-stage"
