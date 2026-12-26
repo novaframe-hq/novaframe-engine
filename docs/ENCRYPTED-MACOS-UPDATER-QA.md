@@ -1,4 +1,4 @@
-# Encrypted macOS updater QA (inactive proposal)
+# Encrypted macOS updater QA (approval-gated proposal)
 
 Do not merge or dispatch until separate review/approval. Existing public repo
 signing secret is never read, exported, transferred, regenerated or written to
@@ -27,11 +27,12 @@ Owner review required:
   variable exists at repository or organisation scope, and verify required
   reviewers and protected-branch policy in the actual environment settings.
   Verify which secret scope is selected; no replacing or moving original key.
-- On disposable Air only, after approval, use trusted age v1.4.0 to generate a
-  fresh hybrid recipient/identity into mode-600 storage. Share only age public
-  recipient with the reviewer: never share, upload or paste private identity.
-  Replace fail-closed placeholder with that exact public recipient in a reviewed
-  commit. Do not accept arbitrary dispatch recipients or reusable SSH keys.
+- The approved disposable account generated a one-use hybrid recipient using
+  verified age v1.4.0; a synthetic encryption/decryption check passed. Public
+  recipient is pinned in this workflow; fingerprint (SHA256, newline included)
+  f4ba5cb1b42f461966f8fae0a636d8308b043962552efed92f664a8d53bdcb6f. The
+  mode-600 private identity stays local and is never shared, uploaded or pasted.
+  Do not accept arbitrary dispatch recipients or reusable SSH keys.
 - Verify pinned action SHA, locked dependency provenance, pinned age release
   checksum, runner log handling and archive layout (compare with official
   0.4.17 updater archive format). This manually signed archive is equivalent
