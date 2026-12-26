@@ -1,17 +1,72 @@
 name: Release Novaframe Engine
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact reviewed main commit to stage
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: novaframe-public-release
+  cancel-in-progress: false
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+      version: ${{ steps.draft.outputs.version }}
+    steps:
+      - name: Require exact protected main dispatch
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = novaframe-hq/novaframe-engine
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$REF_PROTECTED" = true
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Create new draft only (never overwrite a release)
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test tests/release-contract.test.mjs
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/verify-release-assets.test.py
+          VERSION=$(jq -r .version src-tauri/tauri.conf.json)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="app-v$VERSION"
+          # API failures must fail the job, not masquerade as an absent draft.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$releases"; then echo "Release already exists; stop for owner review" >&2; exit 1; fi
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          test -z "$refs"
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Novaframe Engine v$VERSION" --notes 'See the assets to download this version and install.' --repo "$GITHUB_REPOSITORY"
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId,isDraft,targetCommitish)
+          test "$(jq -r .isDraft <<< "$draft")" = true
+          test "$(jq -r .targetCommitish <<< "$draft")" = "$GITHUB_SHA"
+          id=$(jq -r .databaseId <<< "$draft")
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: prepare
     permissions:
       contents: write
     timeout-minutes: 20
@@ -28,7 +83,9 @@ jobs:
             args: '--bundles deb,rpm --config {"bundle":{"createUpdaterArtifacts":false}}'
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -66,35 +123,115 @@ jobs:
           # src-tauri/tauri.conf.json. Key has no password.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          # Explicit ad-hoc bundle signing, not Developer ID or notarization.
+          APPLE_SIGNING_IDENTITY: ${{ matrix.platform == 'macos-latest' && '-' || '' }}
         with:
           tagName: app-v__VERSION__
           releaseName: 'Novaframe Engine v__VERSION__'
           releaseBody: 'See the assets to download this version and install.'
-          # Published immediately: the updates endpoint and download page read
-          # the latest *published* release — drafts are invisible to both.
-          releaseDraft: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          # The complete release is verified in a separate, owner-approved job.
+          releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish:
+    needs: [prepare, release]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    # Configure owner-only required review, protected main and prevent self-review
+    # as appropriate before first use. The exact SHA variable is an extra gate.
+    environment: nova-public-release
+    outputs:
+      installer_hashes: ${{ steps.verify.outputs.installer_hashes }}
+    steps:
+      - name: Require separately approved exact release and private updater QA
+        env:
+          APPROVED_SHA: ${{ vars.NOVA_PUBLIC_RELEASE_APPROVED_SHA }}
+          PRIVATE_QA_APPROVED_SHA: ${{ vars.NOVA_PRIVATE_UPDATER_QA_RELEASE_SHA }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$REF_PROTECTED" = true
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$PRIVATE_QA_APPROVED_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify draft identity and all downloaded assets
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(jq -r .version src-tauri/tauri.conf.json)" = "$VERSION"
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          test "$(jq -r .draft <<< "$draft")" = true
+          test "$(jq -r .tag_name <<< "$draft")" = "app-v$VERSION"
+          test "$(jq -r .target_commitish <<< "$draft")" = "$GITHUB_SHA"
+          brew install minisign
+          mkdir "$RUNNER_TEMP/verified-release"
+          gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/verified-release"
+          python3 scripts/verify-release-assets.py "$RUNNER_TEMP/verified-release" "$VERSION" "$GITHUB_REPOSITORY"
+          shasum -a 256 "$RUNNER_TEMP/verified-release"/* > "$RUNNER_TEMP/verified-release.sha256"
+          echo "installer_hashes=$(cd "$RUNNER_TEMP/verified-release" && shasum -a 256 *.exe *.dmg *.deb *.rpm | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
+      - name: Verify draft still matches and publish only after all checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          test "$(jq -r .draft <<< "$draft")" = true
+          test "$(jq -r .tag_name <<< "$draft")" = "app-v$VERSION"
+          test "$(jq -r .target_commitish <<< "$draft")" = "$GITHUB_SHA"
+          # Re-download independently: byte identities must still match the verified set.
+          cd "$RUNNER_TEMP/verified-release"
+          rm -- ./*
+          gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir .
+          shasum -a 256 -c "$RUNNER_TEMP/verified-release.sha256"
+          test "$(find . -maxdepth 1 -type f | wc -l | tr -d ' ')" = "$(wc -l < "$RUNNER_TEMP/verified-release.sha256" | tr -d ' ')"
+          # Do not publish if someone created a competing tag during staging.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/app-v$VERSION" --jq '.[].ref')
+          test -z "$refs"
+          gh release edit "app-v$VERSION" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)" = "$RELEASE_ID"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/app-v$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
 
   # Mirror the installers into the Supabase `engine-releases` bucket and mark
   # the new version as latest in the engine_releases table, which is what the
   # storefront /download page reads.
   sync-to-supabase:
-    needs: release
+    needs: [prepare, publish]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: download release assets
+        env:
+          VERIFIED_HASHES: ${{ needs.publish.outputs.installer_hashes }}
         run: |
+          set -euo pipefail
           VERSION=$(jq -r .version src-tauri/tauri.conf.json)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir assets && cd assets
           gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" \
             --pattern '*.exe' --pattern '*.dmg' --pattern '*.deb' --pattern '*.rpm'
+          test -n "$VERIFIED_HASHES"
+          printf '%s' "$VERIFIED_HASHES" | base64 -d | sha256sum -c -
+          test "$(find . -maxdepth 1 -type f | wc -l | tr -d ' ')" = 4
           ls -la
       - name: upload installers to Supabase storage
         run: |
