@@ -1,0 +1,62 @@
+name: Upload verified 0.4.18 storefront installers (no activation)
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_sha:
+        description: Exact reviewed main commit for upload-only authorization
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: novaframe-public-release
+  cancel-in-progress: false
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: nova-public-release
+    steps:
+      - name: Require exact protected-main upload approval
+        env:
+          APPROVED_SHA: ${{ vars.NOVA_STOREFRONT_UPLOAD_APPROVED_SHA }}
+          REQUESTED_SHA: ${{ inputs.workflow_sha }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = novaframe-hq/novaframe-engine
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$REF_PROTECTED" = true
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify source, published release identity and four input hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tests/upload-storefront-0418.test.py
+          python3 scripts/upload-storefront-0418.py --metadata
+          mkdir "$RUNNER_TEMP/storefront-0418"
+          gh release download app-v0.4.18 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/storefront-0418" --pattern '*.exe' --pattern '*.dmg' --pattern '*.deb' --pattern '*.rpm'
+          python3 scripts/upload-storefront-0418.py --verify-input "$RUNNER_TEMP/storefront-0418"
+          python3 scripts/upload-storefront-0418.py --metadata
+      - name: Upload new versioned objects and verify exact authenticated readback
+        env:
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          python3 scripts/upload-storefront-0418.py --upload "$RUNNER_TEMP/storefront-0418"
+          # Service role is scoped here only; this job does not call the DB API.
+      - name: Remove runner-local public installer copies
+        if: always()
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TEMP"
+          rm -rf -- "$RUNNER_TEMP/storefront-0418"
