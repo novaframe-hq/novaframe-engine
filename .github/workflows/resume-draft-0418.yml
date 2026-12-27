@@ -1,0 +1,159 @@
+name: Resume exact 0.4.18 draft verification
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_sha:
+        description: Exact reviewed main commit containing this one-use verifier
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: novaframe-public-release
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: 56e4631f85d323b57041cd2bbd8421be6aac032c
+  VERSION: 0.4.18
+  RELEASE_ID: '499005482'
+  ORIGINAL_RUN_ID: '52029705858'
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            check: linux
+          - os: macos-latest
+            check: macos
+    timeout-minutes: 15
+    environment: nova-public-release-staging
+    # The draft cannot be downloaded with contents:read. No signer or Supabase
+    # secrets are supplied, and the stage has no artifact mutation commands.
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Require exact approved protected-main resume workflow
+        shell: bash
+        env:
+          APPROVED_SHA: ${{ vars.NOVA_PUBLIC_STAGING_APPROVED_SHA }}
+          REQUESTED_SHA: ${{ inputs.workflow_sha }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = novaframe-hq/novaframe-engine
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$REF_PROTECTED" = true
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: gate
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: original
+          persist-credentials: false
+      - name: Verify exact source, original run and draft metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C gate rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C original rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(jq -r .version original/src-tauri/tauri.conf.json)" = "$VERSION"
+          python3 gate/scripts/verify-resume-0418.py --metadata
+      - name: Download and hash only intended Linux packages
+        if: matrix.check == 'linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/resume-assets"
+          gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/resume-assets" --pattern '*.deb' --pattern '*.rpm'
+          python3 gate/scripts/verify-resume-0418.py --files "$RUNNER_TEMP/resume-assets" --linux-only
+      - name: Verify native Linux package headers without installing the packages
+        if: matrix.check == 'linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          python3 original/scripts/verify-linux-packages.py "$RUNNER_TEMP/resume-assets" "$VERSION"
+      - name: Download and hash exact complete draft
+        if: matrix.check == 'macos'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/resume-assets"
+          gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/resume-assets"
+          python3 gate/scripts/verify-resume-0418.py --files "$RUNNER_TEMP/resume-assets"
+      - name: Verify manifest, signatures and strict universal archive/DMG bundle
+        if: matrix.check == 'macos'
+        run: |
+          set -euo pipefail
+          brew install minisign
+          python3 original/scripts/verify-release-assets.py "$RUNNER_TEMP/resume-assets" "$VERSION" "$GITHUB_REPOSITORY"
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: nova-public-release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Require separate exact publication approval and original updater QA
+        env:
+          APPROVED_SHA: ${{ vars.NOVA_PUBLIC_RELEASE_APPROVED_SHA }}
+          PRIVATE_QA_SHA: ${{ vars.NOVA_PRIVATE_UPDATER_QA_RELEASE_SHA }}
+          REQUESTED_SHA: ${{ inputs.workflow_sha }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = novaframe-hq/novaframe-engine
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$REF_PROTECTED" = true
+          test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$PRIVATE_QA_SHA" = "$SOURCE_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: gate
+          persist-credentials: false
+      - name: Re-verify exact immutable draft bytes before creating original-source tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C gate rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 gate/scripts/verify-resume-0418.py --metadata
+          mkdir "$RUNNER_TEMP/resume-assets"
+          gh release download "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/resume-assets"
+          python3 gate/scripts/verify-resume-0418.py --files "$RUNNER_TEMP/resume-assets"
+          # Repeat all metadata checks immediately before mutation, including tag
+          # absence. A tag-only failure leaves the release unpublished for review.
+          python3 gate/scripts/verify-resume-0418.py --metadata
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/app-v$VERSION" -f sha="$SOURCE_SHA" --silent
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/app-v$VERSION" --jq .object.sha)" = "$SOURCE_SHA"
+          python3 gate/scripts/verify-resume-0418.py --metadata --tag-created
+          # Publish the exact independently pinned release ID, never a tag alias.
+          published=$(printf '%s' '{"draft":false,"make_latest":"true"}' | gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --input -)
+          test "$(jq -r .id <<< "$published")" = "$RELEASE_ID"
+          test "$(jq -r .draft <<< "$published")" = false
+          test "$(jq -r .target_commitish <<< "$published")" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)" = "$RELEASE_ID"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/app-v$VERSION" --jq .object.sha)" = "$SOURCE_SHA"
