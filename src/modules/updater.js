@@ -33,8 +33,20 @@ export async function checkAndInstallUpdate({ silent }) {
 
     if (updateInProgress) return;
     if (updateInstalledPendingRestart) {
+        // A periodic check must not restart an already updated app.
+        if (silent) return;
+        updateInProgress = true;
+        if (updateBtn) updateBtn.disabled = true;
         setBtnText('Restarting...');
-        await relaunchApp();
+        try {
+            await relaunchApp();
+        } catch (err) {
+            setBtnText('Restart to Apply Update', true);
+            throw err;
+        } finally {
+            updateInProgress = false;
+            if (updateBtn) updateBtn.disabled = false;
+        }
         return;
     }
 
@@ -50,7 +62,7 @@ export async function checkAndInstallUpdate({ silent }) {
             }
         });
         if (!update) {
-            setBtnText('Check for Updates');
+            setBtnText('Check & Install Updates');
             setStatus('You are on the latest version.', '#10b981');
             return;
         }
@@ -83,10 +95,10 @@ export async function checkAndInstallUpdate({ silent }) {
         setBtnText('Restart to Apply Update', true);
         setStatus(`v${update.version} installed! Click Restart to apply.`, '#10b981');
     } catch (err) {
-        setBtnText('Check for Updates');
+        setBtnText('Check & Install Updates');
         const msg = String(err?.message || err || '');
         if (/linux|appimage|unsupported/i.test(msg)) {
-            setStatus('You are on the latest version.', '#10b981');
+            setStatus('Could not check automatically. Check the NovaFrame download page for updates.', '#f59e0b');
             return;
         }
         throw err;
