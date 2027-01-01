@@ -40,12 +40,10 @@ export async function checkAndInstallUpdate({ silent }) {
         setBtnText('Restarting...');
         try {
             await relaunchApp();
-        } catch (err) {
-            setBtnText('Restart to Apply Update', true);
-            throw err;
         } finally {
             updateInProgress = false;
-            if (updateBtn) updateBtn.disabled = false;
+            // If this window survives the restart request, leave a usable retry.
+            setBtnText('Restart to Apply Update', true);
         }
         return;
     }

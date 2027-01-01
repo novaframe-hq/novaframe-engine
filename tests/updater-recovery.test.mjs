@@ -114,6 +114,9 @@ test('manual restart rejects overlapping check or restart attempts', async () =>
     resolve();
     await first;
     assert.equal(h.button.disabled, false);
+    assert.equal(h.button.innerText, pending);
+    await h.call(true);
+    assert.equal(restarts, 1);
 });
 
 test('settings button describes install and actual background behavior', () => {

@@ -1105,7 +1105,10 @@ const updateBtn = document.getElementById('updateBtn');
 const updateStatus = document.getElementById('updateStatus');
 
 if (updateBtn) {
+    let manualAttempt = 0;
     updateBtn.addEventListener('click', async () => {
+        const attempt = ++manualAttempt;
+        if (updateStatus) updateStatus.innerText = '';
         try {
             await checkAndInstallUpdate({ silent: false });
         } catch (error) {
@@ -1116,6 +1119,7 @@ if (updateBtn) {
             }
         } finally {
             setTimeout(() => {
+                if (attempt !== manualAttempt) return;
                 if (updateStatus && (updateStatus.innerText.includes('latest version') || updateStatus.innerText.includes('failed'))) {
                     updateStatus.innerText = '';
                 }
