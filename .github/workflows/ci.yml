@@ -156,7 +156,8 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$info")" = com.novaframe.desktop.wallpaper
           binary=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$info")
           [[ "$binary" =~ ^[a-zA-Z0-9_-]+$ ]]
-          /usr/bin/lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$binary"
+          /usr/bin/lipo "$app/Contents/MacOS/$binary" -verify_arch arm64
+          /usr/bin/lipo "$app/Contents/MacOS/$binary" -verify_arch x86_64
           /usr/bin/codesign --force --sign - --timestamp=none --entitlements src-tauri/entitlements.plist "$app"
           /usr/bin/codesign --verify --deep --strict --verbose=2 "$app"
           /usr/bin/codesign -dv --verbose=4 "$app" 2>&1 | grep -F 'Signature=adhoc'
