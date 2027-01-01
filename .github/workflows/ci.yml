@@ -14,6 +14,12 @@ on:
       - 'v*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      ad_hoc_bundle:
+        description: Verify pinned #9 ad hoc bundle (no upload or launch)
+        type: boolean
+        required: false
+        default: false
 
 # Cancel superseded runs on the same ref to save minutes.
 concurrency:
@@ -105,3 +111,55 @@ jobs:
         run: npm test
       - name: build bundle
         run: npm run build
+
+  # Opt-in, runner-local acceptance for the already reviewed source only.
+  engine-bundle-macos-qa:
+    if: github.event_name == 'workflow_dispatch' && inputs.ad_hoc_bundle && github.repository == 'novaframe-hq/novaframe-engine' && github.ref == 'refs/heads/qa/nf9-ad-hoc-bundle-20270101'
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      SOURCE_SHA: 0094df7f68c27f518933ea6111dda27bf868655c
+      APPLE_SIGNING_IDENTITY: '-'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0094df7f68c27f518933ea6111dda27bf868655c
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build and inspect ad hoc app without launch or upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          # Fail if any signing or notarization credential was injected.
+          python3 -c 'import os; assert not any(v for k,v in os.environ.items() if (k.startswith(("APPLE_", "TAURI_SIGNING_")) and k != "APPLE_SIGNING_IDENTITY")); assert os.environ["APPLE_SIGNING_IDENTITY"] == "-"'
+          security find-identity -v -p codesigning | grep -Eq '^[[:space:]]*0 valid identities found$'
+          shasum -a 256 src-tauri/Cargo.lock package-lock.json > "$RUNNER_TEMP/nova-qa-locks"
+          npm ci --ignore-scripts --no-fund --no-audit
+          test "$(node_modules/.bin/tauri --version)" = "tauri-cli 2.12.3"
+          npm test
+          npm run tauri -- build --target universal-apple-darwin --bundles app --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
+          shasum -a 256 -c "$RUNNER_TEMP/nova-qa-locks"
+          git diff --exit-code
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Novaframe.app
+          info="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$info")" = 0.4.18
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$info")" = com.novaframe.desktop.wallpaper
+          binary=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$info")
+          [[ "$binary" =~ ^[a-zA-Z0-9_-]+$ ]]
+          /usr/bin/lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$binary"
+          /usr/bin/codesign --force --sign - --timestamp=none --entitlements src-tauri/entitlements.plist "$app"
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "$app"
+          /usr/bin/codesign -dv --verbose=4 "$app" 2>&1 | grep -F 'Signature=adhoc'
+          /usr/bin/codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/nova-qa-entitlements.plist"
+          python3 -c 'import plistlib,sys; assert plistlib.load(open(sys.argv[1], "rb")) == plistlib.load(open(sys.argv[2], "rb"))' src-tauri/entitlements.plist "$RUNNER_TEMP/nova-qa-entitlements.plist"
+          echo 'PASS: exact source, universal architecture, bundle identity, version, ad hoc signature, entitlements. No launch or artifact upload.'
