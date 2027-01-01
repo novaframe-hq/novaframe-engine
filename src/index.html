@@ -155,9 +155,10 @@
             <hr class="section-divider" />
 
             <div class="control-group">
-                <button id="updateBtn" class="btn-secondary" style="width: 100%;">
-                    Check for Updates
+                <button id="updateBtn" class="btn-secondary" style="width: 100%;" aria-describedby="updateHelp">
+                    Check &amp; Install Updates
                 </button>
+                <div id="updateHelp" class="status-text">On supported systems, updates may install automatically. On Windows, installing an update may close the engine. Linux packages may require a manual update.</div>
                 <div id="updateStatus" class="status-text"></div>
             </div>
         </div>
